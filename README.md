@@ -23,14 +23,14 @@ TicketForge has no public API docs. The API was reverse-engineered from the web 
 - **Resilient**: rate limits (50 requests/minute) are handled by waiting the `Retry-After` time, with a countdown on screen. Network errors and 5xx responses are retried for safe (idempotent) requests. Every request has a timeout.
 - **Clear errors**: TicketForge returns HTTP 400 for almost everything, so errors are mapped by the API's error code (`not_found`, `forbidden`, ...). The message says what to do, not just what failed.
 - **Observability**: a structured JSON-lines log of every request and action, with no secrets.
-- **Tested**: 94 tests, test-first, using scrubbed real API responses.
+- **Tested**: 99 tests, test-first, using scrubbed real API responses.
 
 ## Installation
 
 Requires Python 3.10+ (developed on 3.12).
 
 ```bash
-git clone <this repo> && cd ticketforge-cli
+git clone https://github.com/Rani-Maman/ticketforge-cli.git && cd ticketforge-cli
 python -m venv .venv
 .venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
@@ -43,13 +43,17 @@ python -m ticketforge setup
 ```
 
 ```
+Press Enter at a prompt to accept the value shown in (parentheses).
+
 TicketForge URL (https://integrations-assignment-ticketforge.vercel.app):
 Do you already have a TicketForge account? [y/n] (y): n
 Username: alice
 Password:
 Repeat password:
 ✓ Account alice created
-✓ Connected as alice. Settings saved to C:\Users\alice\.ticketforge\config.json
+✓ Connected as alice.
+  Config (URL + username): C:\Users\alice\.ticketforge\config.json
+  Password: OS credential store (Credential Manager on Windows), not in any file
 ```
 
 - Paste the URL you see in the browser; the CLI adds the API path itself. Plain HTTP is refused, because credentials are sent with every request.
@@ -67,7 +71,7 @@ Repeat password:
 python -m ticketforge
 ```
 
-Pick an action by number or name. Required inputs are re-asked until valid, defaults are shown in brackets, Ctrl+C cancels the current step, and `q` quits. Results can be saved as JSON.
+Pick an action by number or name. Required inputs are re-asked until valid, defaults are shown in (parentheses) and Enter accepts them, Ctrl+C cancels the current step, and `q` quits. Results can be saved as JSON.
 
 ### Commands
 
@@ -240,7 +244,7 @@ jq -c 'select(.event=="http_request" and .status>=400)' logs/ticketforge.log
 pytest -q
 ```
 
-94 tests, with HTTP mocked using `responses`, so no network is needed. They cover:
+99 tests, with HTTP mocked using `responses`, so no network is needed. They cover:
 - **Actions**, against scrubbed real responses: pagination and limits, update merge semantics, clearing fields, custom fields, validation.
 - **The HTTP client:** retries, `Retry-After` and the ISO reset header, error-code mapping, the host allowlist.
 - **Setup:** existing account, wrong password, registration, and the keyring with env overrides.
@@ -271,7 +275,7 @@ Scripted mode, one command per run:
 | ![update](docs/screenshots/03_update.png) | |
 | `update`: only the stage changes, dependency kept | |
 
-- The rate-limit run above, with its log excerpt.
+The rate-limit handling is shown with a real log excerpt under [Rate limits & pagination](#rate-limits--pagination).
 
 ## Assumptions & limitations
 
