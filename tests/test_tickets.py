@@ -66,7 +66,12 @@ def test_not_found_is_clear(api, run_action):
 
 
 # ---------------------------------------------------------------- create
+def no_existing_tickets(api):  # create checks for duplicate titles first
+    api.get(f"{API}/workitems/mine", json={"workitems": [], "pagination": {"limit": 5, "hasMore": False}})
+
+
 def test_create_minimal_sends_only_title(api, run_action):
+    no_existing_tickets(api)
     api.post(f"{API}/workitem/publish", json=fx("create_response.json"))
     result = run_action(ticketforge, "create", title="  New ticket ")
     assert sent_json(api) == {"title": "New ticket"}
@@ -74,6 +79,7 @@ def test_create_minimal_sends_only_title(api, run_action):
 
 
 def test_create_full_parses_dependencies_and_custom_fields(api, run_action):
+    no_existing_tickets(api)
     api.post(f"{API}/workitem/publish", json=fx("create_response.json"))
     run_action(ticketforge, "create", title="New ticket", description="Some details",
                depends_on="tf-1, TF-2", custom_fields="priority=high, team = core")

@@ -20,6 +20,17 @@ class ValidationError(IntegrationError):
     """User input failed validation before any request was sent."""
 
 
+class ConfirmationRequired(IntegrationError):
+    """The action wants the user to confirm something first (e.g. a duplicate title).
+
+    ``override`` holds the input values that mean "yes, do it anyway".
+    """
+
+    def __init__(self, message: str, override: dict):
+        super().__init__(message)
+        self.override = override
+
+
 class NetworkError(IntegrationError):
     """The API could not be reached (DNS, TLS, timeout, connection reset)."""
 

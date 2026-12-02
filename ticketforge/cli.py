@@ -29,7 +29,7 @@ from . import __version__, settings
 from .actions import Action, Input, Integration
 from .client import ApiClient
 from .connection import Connection
-from .errors import ApiError, AuthError, ConfigError, IntegrationError, ValidationError
+from .errors import ApiError, AuthError, ConfigError, ConfirmationRequired, IntegrationError, ValidationError
 from .integrations import INTEGRATION
 from .observability import DEFAULT_LOG_FILE, setup_logging
 
@@ -48,7 +48,10 @@ def _cell(value: Any) -> str:
     return escape(text if len(text) <= MAX_CELL else text[: MAX_CELL - 1] + "…")
 
 
-def render(result: Any, columns: tuple[str, ...] = ()) -> None:
+def render(result: Any, columns: tuple[str, ...] = (), renderer=None) -> None:
+    if renderer is not None and result is not None:  # custom view: board, tree, stats
+        console.print(renderer(result))
+        return
     if result is None:
         console.print("[green]Done.[/]")
     elif isinstance(result, list):
@@ -260,6 +263,9 @@ def interactive(integration: Integration, client: ApiClient) -> int:
             values: dict[str, Any] = {}
             current: dict[str, str] = {}
             for i, spec in enumerate(action.inputs):
+                if not spec.prompt:  # flag-only inputs (e.g. allow_duplicate) are set via confirmation instead
+                    values[spec.name] = spec.default
+                    continue
                 values[spec.name] = prompt_input(spec, current.get(spec.name))
                 if i == 0 and action.prefill:  # e.g. update: load the ticket, offer its values as defaults
                     with console.status("[cyan]Loading current values…[/]"):
@@ -269,8 +275,15 @@ def interactive(integration: Integration, client: ApiClient) -> int:
                     f"[yellow]This will change data in {integration.name}. Continue?[/]", default=False):
                 console.print("[dim]Cancelled.[/]\n")
                 continue
-            result = run_with_spinner(client, action, values)
-            render(result, action.columns)
+            while True:
+                try:
+                    result = run_with_spinner(client, action, values)
+                    break
+                except ConfirmationRequired as exc:  # e.g. duplicate title: ask, then run again if confirmed
+                    if not Confirm.ask(f"[yellow]{escape(str(exc))}[/]", default=False):
+                        raise KeyboardInterrupt from None
+                    values.update(exc.override)
+            render(result, action.columns, action.renderer)
             if result:
                 filename = Prompt.ask("[dim]Enter to continue, or a filename to save as JSON[/]", default="",
                                       show_default=False)
@@ -313,15 +326,25 @@ def list_actions(integration: Integration) -> None:
 
 def run_once(integration: Integration, client: ApiClient, args: argparse.Namespace) -> int:
     action = integration.get(args.command)
-    raw = {spec.name: getattr(args, spec.name) for spec in action.inputs if getattr(args, spec.name, None) is not None}
+    raw = {}
+    for spec in action.inputs:
+        value = getattr(args, spec.name, None)
+        if isinstance(value, list):  # several positional refs: close TF-1 TF-2
+            value = ", ".join(value)
+        if value is not None:
+            raw[spec.name] = str(value)
     values = action.parse_inputs(raw)
     if action.destructive and not args.yes:
         raise ValidationError(f"{action.name} changes data; pass --yes to confirm.")
-    result = action(client, values)
+    try:
+        result = action(client, values)
+    except ConfirmationRequired as exc:  # no one to ask in scripted mode: explain which flag says "yes"
+        flags = " ".join("--" + name.replace("_", "-") for name in exc.override)
+        raise ValidationError(f"{exc} Pass {flags} to do it anyway.") from None
     if args.json:
         print(json.dumps(result, indent=2, default=str))
     else:
-        render(result, action.columns)
+        render(result, action.columns, action.renderer)
     return 0
 
 
@@ -352,9 +375,16 @@ def build_parser(integration: Integration) -> argparse.ArgumentParser:
         cmd = sub.add_parser(action.name, help=action.title, description=action.description)
         for spec in action.inputs:
             hint = " | ".join(spec.choices) if spec.choices else spec.placeholder
-            help_text = spec.display_name + (f" ({hint})" if hint else "") +                 (f" [default: {spec.default}]" if spec.default is not None else "")
+            help_text = spec.display_name + (f" ({hint})" if hint else "")
+            if spec.default is not None and spec.type != "boolean":
+                help_text += f" [default: {spec.default}]"
             if spec.name == "ref":
                 cmd.add_argument("ref", help=help_text)
+            elif spec.name == "refs":
+                cmd.add_argument("refs", nargs="+", metavar="REF", help="one or more tickets, e.g. TF-1 TF-2")
+            elif spec.type == "boolean":
+                cmd.add_argument("--" + spec.name.replace("_", "-"), dest=spec.name, action="store_true",
+                                 help=help_text)
             else:
                 cmd.add_argument("--" + spec.name.replace("_", "-"), dest=spec.name, metavar="VALUE",
                                  help=help_text + (" [required]" if spec.required else ""))

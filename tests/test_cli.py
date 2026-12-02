@@ -99,3 +99,44 @@ def test_interactive_update_uses_current_values_as_defaults(api, answers, store,
     assert any("Title" in p and d == "Write docs" for p, d in seen_defaults.items())
     assert json.loads(api.calls[-1].request.body)["stage"] == "closed"
     assert json.loads(api.calls[-1].request.body)["description"] == "desc"  # kept
+
+
+EMPTY_PAGE = {"workitems": [], "pagination": {"limit": 5, "hasMore": False}}
+DUP_PAGE = {"workitems": [{"ref": "TF-7", "title": "Rotate keys", "stage": "open", "created": "", "updated": ""}],
+            "pagination": {"limit": 5, "hasMore": False}}
+NEW = {"workitem": {"ref": "TF-8", "title": "Rotate keys", "stage": "open", "created": ""}}
+
+
+@pytest.fixture
+def logged_in(monkeypatch):
+    monkeypatch.setenv("TICKETFORGE_URL", APP)
+    monkeypatch.setenv("TICKETFORGE_USERNAME", "alice")
+    monkeypatch.setenv("TICKETFORGE_PASSWORD", "pw")
+
+
+def test_scripted_duplicate_title_needs_flag(api, logged_in, capsys):
+    api.get(f"{API}/workitems/mine", json=DUP_PAGE)
+    assert cli.main(["create", "--title", "Rotate keys"]) == 2
+    assert "--allow-duplicate" in capsys.readouterr().err
+
+
+def test_scripted_duplicate_title_with_flag_creates(api, logged_in):
+    api.post(f"{API}/workitem/publish", json=NEW)
+    assert cli.main(["create", "--title", "Rotate keys", "--allow-duplicate"]) == 0
+
+
+def test_interactive_duplicate_title_asks_and_creates_on_yes(api, logged_in, answers):
+    api.get(f"{API}/workitems/mine", json=EMPTY_PAGE)  # startup connection test
+    api.get(f"{API}/workitems/mine", json=DUP_PAGE)  # duplicate check
+    api.post(f"{API}/workitem/publish", json=NEW)
+    create_index = str(list(cli.INTEGRATION.actions).index("create") + 1)
+    # menu, title, description, depends on, custom fields, confirm duplicate, Enter to continue, quit
+    answers += [create_index, "Rotate keys", "", "", "", True, "", "q"]
+    assert cli.main([]) == 0
+    assert json.loads(api.calls[-1].request.body) == {"title": "Rotate keys"}
+
+
+def test_bulk_shortcut_takes_several_refs(api, logged_in):
+    for ref in ("TF-1", "TF-2"):
+        api.get(f"{API}/workitem/{ref}", json={"workitem": {"ref": ref, "title": "x", "stage": "closed"}})
+    assert cli.main(["close", "TF-1", "TF-2"]) == 0

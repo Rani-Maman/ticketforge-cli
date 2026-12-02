@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator
 
 from .client import ApiClient
-from .errors import UnexpectedResponseError, ValidationError
+from .errors import ConfirmationRequired, UnexpectedResponseError, ValidationError
 
 log = logging.getLogger(__name__)
 
@@ -34,6 +34,7 @@ class Input:
     choices: tuple[str, ...] = ()
     min_value: int | None = None
     max_value: int | None = None
+    prompt: bool = True  # False: only settable via a CLI flag / confirmation, never asked interactively
 
     def parse(self, raw: str | None) -> Any:
         if raw is None or not str(raw).strip():
@@ -82,6 +83,8 @@ class Action:
     destructive: bool = False  # creates/changes/deletes something -> confirm first
     # interactive mode: called after the first input is entered; returns current values used as prompt defaults
     prefill: Callable[[ApiClient, dict[str, Any]], dict[str, str]] | None = None
+    # optional custom view (board, tree, ...); gets the action's result, returns a rich renderable
+    renderer: Callable[[Any], Any] | None = None
 
     def parse_inputs(self, raw: dict[str, str | None]) -> dict[str, Any]:
         known = {i.name for i in self.inputs}
@@ -120,6 +123,9 @@ class Action:
                 f"The API returned an unexpected response for '{self.title}' "
                 f"(missing or changed field: {exc}). The API may have changed; see the log for details."
             ) from exc
+        except ConfirmationRequired:
+            outcome = "needs_confirmation"
+            raise
         except Exception as exc:
             outcome, error_type = "error", type(exc).__name__
             raise
@@ -142,12 +148,13 @@ class Integration:
 
     def action(self, name: str, title: str, description: str, *, inputs: tuple[Input, ...] = (),
                columns: tuple[str, ...] = (), destructive: bool = False,
-               prefill: Callable[[ApiClient, dict[str, Any]], dict[str, str]] | None = None):
+               prefill: Callable[[ApiClient, dict[str, Any]], dict[str, str]] | None = None,
+               renderer: Callable[[Any], Any] | None = None):
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
             if name in self.actions:
                 raise ValueError(f"duplicate action {name!r}")
             self.actions[name] = Action(name, title, description, fn, tuple(inputs), tuple(columns), destructive,
-                                        prefill)
+                                        prefill, renderer)
             return fn
 
         return decorator
