@@ -6,7 +6,6 @@ import responses
 
 from ticketforge.cli import render, show_error
 from ticketforge.client import ApiClient, redact_url
-from ticketforge.config import connection_from_env
 from ticketforge.connection import Connection, QueryParamAuth
 from ticketforge.errors import ApiError
 
@@ -51,9 +50,3 @@ def test_secret_echoed_in_pagination_link_is_not_logged(caplog):
     with caplog.at_level(logging.DEBUG, logger="ticketforge"):
         assert list(client.paginate("/items")) == [1, 2]
     assert "SECRET" not in caplog.text
-
-
-def test_query_auth_from_env():
-    conn = connection_from_env("https://api.test", env={"AUTH_TYPE": "query", "API_TOKEN": "k", "API_KEY_PARAM": "key"})
-    assert isinstance(conn.auth, QueryParamAuth)
-    assert "k" not in repr(conn.auth).replace("key", "")

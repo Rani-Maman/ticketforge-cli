@@ -104,8 +104,11 @@ def test_setup_logging_writes_json_lines_to_file(tmp_path):
         setup_logging(verbose=False, log_file="none")
 
 
-def test_unexpected_bug_gives_short_message_and_exit_1(capsys):
+def test_unexpected_bug_gives_short_message_and_exit_1(capsys, monkeypatch):
     from ticketforge.cli import main
+
+    monkeypatch.setenv("TICKETFORGE_USERNAME", "u")
+    monkeypatch.setenv("TICKETFORGE_PASSWORD", "p")
 
     buggy = Integration("Buggy", BASE, test_connection=lambda c: "ok")
 
@@ -113,7 +116,7 @@ def test_unexpected_bug_gives_short_message_and_exit_1(capsys):
     def boom(client):
         return 1 / 0
 
-    assert main(["run", "boom"], integration=buggy) == 1
+    assert main(["boom"], integration=buggy) == 1
     err = capsys.readouterr().err
     assert "this is a bug" in err and "Traceback" not in err
 

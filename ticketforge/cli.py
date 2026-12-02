@@ -14,10 +14,10 @@ import json
 import logging
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from requests.auth import HTTPBasicAuth
 from rich.console import Console
 from rich.logging import RichHandler
 from rich.markup import escape
@@ -25,11 +25,11 @@ from rich.panel import Panel
 from rich.prompt import Confirm, Prompt
 from rich.table import Table
 
-from . import __version__
+from . import __version__, settings
 from .actions import Action, Input, Integration
 from .client import ApiClient
-from .config import build_auth, connection_from_env, load_dotenv
-from .errors import AuthError, ConfigError, IntegrationError, ValidationError
+from .connection import Connection
+from .errors import ApiError, AuthError, ConfigError, IntegrationError, ValidationError
 from .integrations import INTEGRATION
 from .observability import DEFAULT_LOG_FILE, setup_logging
 
@@ -95,17 +95,19 @@ def save_json(result: Any, filename: str) -> None:
 
 
 # --------------------------------------------------------------------------- interactive mode
-def prompt_input(spec: Input) -> Any:
+def prompt_input(spec: Input, current: str | None = None) -> Any:
+    """Ask for one input. ``current`` (from an action's prefill) becomes the default: Enter keeps it."""
     label = f"[bold]{spec.display_name}[/]"
     if spec.choices:
         label += f" [dim]({' / '.join(spec.choices)})[/]"
     elif spec.placeholder:
         label += f" [dim]({spec.placeholder})[/]"
-    if not spec.required and spec.default is None:
+    if current is None and not spec.required and spec.default is None:
         label += " [dim][optional][/]"
-    default = None if spec.default is None else str(spec.default)
+    default = current if current is not None else (None if spec.default is None else str(spec.default))
     while True:
-        raw = Prompt.ask(label, default=default, password=spec.type == "secret", show_default=default is not None)
+        raw = Prompt.ask(label, default=default, password=spec.type == "secret",
+                         show_default=bool(default))
         try:
             return spec.parse(raw)
         except ValidationError as exc:
@@ -121,8 +123,61 @@ def run_with_spinner(client: ApiClient, action: Action, values: dict[str, Any]) 
             client.on_wait = None
 
 
+def ask_non_empty(label: str, *, password: bool = False, default: str | None = None) -> str:
+    while True:
+        value = Prompt.ask(label, password=password, default=default, show_default=bool(default)) or ""
+        if value.strip():
+            return value.strip() if not password else value
+        console.print("  [red]This can't be empty.[/]")
+
+
+def run_setup(integration: Integration) -> ApiClient | None:
+    """Configure the connection: URL, account (existing or new), verify live, then save."""
+    console.print(Panel.fit(
+        f"[bold]{integration.name} setup[/]\n"
+        "[dim]Your password is stored in the OS credential store, never in a file.[/]",
+        border_style="cyan",
+    ))
+    while True:
+        try:
+            api_address = settings.normalize_url(
+                Prompt.ask("[bold]TicketForge URL[/]", default=settings.DEFAULT_APP_URL))
+            break
+        except ConfigError as exc:
+            show_error(exc)
+
+    while True:
+        has_account = Confirm.ask("Do you already have a TicketForge account?", default=True)
+        username = ask_non_empty("[bold]Username[/]")
+        password = ask_non_empty("[bold]Password[/]", password=True)
+        try:
+            if not has_account:
+                if ask_non_empty("[bold]Repeat password[/]", password=True) != password:
+                    console.print("  [red]Passwords don't match, let's try again.[/]")
+                    continue
+                with console.status("[cyan]Creating account…[/]"):
+                    ApiClient(Connection(api_address)).post("/user/register",
+                                                            json={"username": username, "password": password})
+                console.print(f"[green]✓[/] Account {escape(username)} created")
+            client = ApiClient(Connection(api_address, HTTPBasicAuth(username, password)))
+            with console.status("[cyan]Checking credentials…[/]"):
+                integration.test_connection(client)
+        except AuthError:
+            show_error(AuthError("Wrong username or password."))
+            continue
+        except ApiError as exc:  # e.g. username already taken
+            show_error(exc)
+            continue
+        break
+
+    path = settings.save(api_address, username, password)
+    log.info("setup completed", extra={"event": "setup_completed", "api_address": api_address})
+    console.print(f"[green]✓[/] Connected as [bold]{escape(username)}[/]. Settings saved to {escape(str(path))}\n")
+    return client
+
+
 def connect_interactively(integration: Integration, client: ApiClient) -> ApiClient | None:
-    """Test the connection; on auth failure offer to type a token instead of crashing."""
+    """Test the connection; on auth failure offer to run setup instead of crashing."""
     while True:
         try:
             with console.status("[cyan]Testing connection…[/]"):
@@ -131,12 +186,9 @@ def connect_interactively(integration: Integration, client: ApiClient) -> ApiCli
             return client
         except AuthError as exc:
             show_error(exc)
-            token = Prompt.ask("Paste an API token (leave empty to quit)", password=True, default="",
-                               show_default=False)
-            if not token:
+            if not Confirm.ask("Run setup now?", default=True):
                 return None
-            conn = replace(client.connection, auth=build_auth("bearer", token))
-            client = ApiClient(conn)
+            return run_setup(integration)
         except IntegrationError as exc:
             show_error(exc)
             if not Confirm.ask("Retry?", default=True):
@@ -152,6 +204,7 @@ def print_menu(integration: Integration) -> list[Action]:
     for i, action in enumerate(actions, 1):
         flag = " [red](writes)[/]" if action.destructive else ""
         table.add_row(str(i), action.title + flag, action.description)
+    table.add_row("s", "Setup / switch account", "")
     table.add_row("t", "Test connection", "")
     table.add_row("q", "Quit", "")
     console.print(table)
@@ -159,13 +212,14 @@ def print_menu(integration: Integration) -> list[Action]:
 
 
 def interactive(integration: Integration, client: ApiClient) -> int:
+    user = getattr(client.connection.auth, "username", None) if client else None
     console.print(Panel.fit(
-        f"[bold]{integration.name}[/] integration CLI v{__version__}\n"
-        f"[dim]API: {client.connection.api_address} · auth: {client.connection.auth_mode}[/]\n"
-        f"[dim]Ctrl+C cancels the current step · q quits[/]",
+        f"[bold]{integration.name}[/] CLI v{__version__}\n"
+        + (f"[dim]API: {escape(client.connection.api_address)} · user: {escape(str(user))}[/]\n" if client else "")
+        + "[dim]Ctrl+C cancels the current step · q quits[/]",
         border_style="cyan",
     ))
-    connected = connect_interactively(integration, client)
+    connected = connect_interactively(integration, client) if client else run_setup(integration)
     if connected is None:
         return 1
     client = connected
@@ -181,21 +235,34 @@ def interactive(integration: Integration, client: ApiClient) -> int:
         if choice in ("t", "test"):
             client = connect_interactively(integration, client) or client
             continue
+        if choice in ("s", "setup"):
+            try:
+                client = run_setup(integration) or client
+            except (KeyboardInterrupt, EOFError):
+                console.print("\n[dim]Setup cancelled; keeping the current account.[/]\n")
+            continue
         if choice.isdigit():
             if not 0 < int(choice) <= len(actions):
-                show_error(ValidationError(f"Pick a number from 1 to {len(actions)}, t or q."))
+                show_error(ValidationError(f"Pick a number from 1 to {len(actions)}, s, t or q."))
                 continue
             action = actions[int(choice) - 1]
         else:
             try:
-                action = integration.get(choice)  # also accepts action names, e.g. "list_issues"
+                action = integration.get(choice)  # also accepts action names, e.g. "update"
             except ValidationError as exc:
                 show_error(exc)
                 continue
 
         console.rule(f"[bold]{action.title}")
         try:
-            values = {spec.name: prompt_input(spec) for spec in action.inputs}
+            values: dict[str, Any] = {}
+            current: dict[str, str] = {}
+            for i, spec in enumerate(action.inputs):
+                values[spec.name] = prompt_input(spec, current.get(spec.name))
+                if i == 0 and action.prefill:  # e.g. update: load the ticket, offer its values as defaults
+                    with console.status("[cyan]Loading current values…[/]"):
+                        current = action.prefill(client, values)
+                    console.print("[dim]Press Enter to keep the current value.[/]")
             if action.destructive and not Confirm.ask(
                     f"[yellow]This will change data in {integration.name}. Continue?[/]", default=False):
                 console.print("[dim]Cancelled.[/]\n")
@@ -243,8 +310,9 @@ def list_actions(integration: Integration) -> None:
 
 
 def run_once(integration: Integration, client: ApiClient, args: argparse.Namespace) -> int:
-    action = integration.get(args.action)
-    values = action.parse_inputs(parse_params(args.param))
+    action = integration.get(args.command)
+    raw = {spec.name: getattr(args, spec.name) for spec in action.inputs if getattr(args, spec.name, None) is not None}
+    values = action.parse_inputs(raw)
     if action.destructive and not args.yes:
         raise ValidationError(f"{action.name} changes data; pass --yes to confirm.")
     result = action(client, values)
@@ -256,24 +324,41 @@ def run_once(integration: Integration, client: ApiClient, args: argparse.Namespa
 
 
 # --------------------------------------------------------------------------- entrypoint
+BUILTIN_COMMANDS = ("setup", "logout", "test", "actions")
+
+
 def build_parser(integration: Integration) -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="ticketforge",
-        description=f"Interactive CLI for the {integration.name} API. Runs interactively with no command.",
-        epilog="Credentials are read from the environment / .env (API_TOKEN, AUTH_TYPE, ...).",
+        description=f"Manage {integration.name} tickets from the terminal. "
+                    "Run without a command for the interactive menu.",
+        epilog="Credentials: run 'setup' once (password goes to the OS keyring), or set "
+               "TICKETFORGE_URL / TICKETFORGE_USERNAME / TICKETFORGE_PASSWORD.",
     )
-    parser.add_argument("-v", "--verbose", action="store_true", help="log HTTP requests (secrets never logged)")
+    parser.add_argument("-v", "--verbose", action="store_true", help="show HTTP requests and debug logs")
     parser.add_argument("--log-file", metavar="PATH",
                         help=f"JSON-lines log file (default: $LOG_FILE or {DEFAULT_LOG_FILE}; 'none' disables)")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    sub = parser.add_subparsers(dest="command")
-    sub.add_parser("actions", help="list available actions and their inputs")
-    sub.add_parser("test", help="test the connection")
-    run = sub.add_parser("run", help="run one action non-interactively")
-    run.add_argument("action")
-    run.add_argument("-p", "--param", action="append", default=[], metavar="KEY=VALUE")
-    run.add_argument("--json", action="store_true", help="print raw JSON (for piping to jq, files, ...)")
-    run.add_argument("--yes", action="store_true", help="confirm actions that change data")
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+    sub.add_parser("setup", help="connect to TicketForge (or create an account)")
+    sub.add_parser("logout", help="forget saved URL, username and password")
+    sub.add_parser("test", help="check the saved connection")
+    sub.add_parser("actions", help="list commands and their inputs")
+
+    # one subcommand per action, generated from its declared inputs
+    for action in integration:
+        cmd = sub.add_parser(action.name, help=action.title, description=action.description)
+        for spec in action.inputs:
+            hint = " | ".join(spec.choices) if spec.choices else spec.placeholder
+            help_text = spec.display_name + (f" ({hint})" if hint else "") +                 (f" [default: {spec.default}]" if spec.default is not None else "")
+            if spec.name == "ref":
+                cmd.add_argument("ref", help=help_text)
+            else:
+                cmd.add_argument("--" + spec.name.replace("_", "-"), dest=spec.name, metavar="VALUE",
+                                 help=help_text + (" [required]" if spec.required else ""))
+        cmd.add_argument("--json", action="store_true", help="print raw JSON (for piping to jq, files, ...)")
+        if action.destructive:
+            cmd.add_argument("--yes", action="store_true", help="confirm this change")
     return parser
 
 
@@ -290,7 +375,6 @@ def _force_utf8_output() -> None:
 def main(argv: list[str] | None = None, integration: Integration = INTEGRATION) -> int:
     _force_utf8_output()
     args = build_parser(integration).parse_args(argv)
-    load_dotenv()
     global LOG_PATH
     LOG_PATH = setup_logging(
         args.verbose,
@@ -301,14 +385,25 @@ def main(argv: list[str] | None = None, integration: Integration = INTEGRATION) 
                                        "integration": integration.name, "version": __version__})
 
     try:
-        client = ApiClient(connection_from_env(integration.default_api_address))
+        if args.command == "setup":
+            return 0 if run_setup(integration) else 1
+        if args.command == "logout":
+            settings.clear()
+            console.print("[green]✓[/] Saved TicketForge credentials removed.")
+            return 0
         if args.command == "actions":
             list_actions(integration)
             return 0
+        try:
+            client: ApiClient | None = ApiClient(settings.load_connection())
+        except ConfigError:
+            if args.command is not None:
+                raise
+            client = None  # interactive mode walks the user through setup instead
         if args.command == "test":
             console.print(f"[green]✓[/] {escape(integration.test_connection(client))}")
             return 0
-        if args.command == "run":
+        if args.command is not None:
             return run_once(integration, client, args)
         return interactive(integration, client)
     except (ValidationError, ConfigError) as exc:
