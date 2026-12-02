@@ -13,11 +13,17 @@ TicketForge has no public API docs. The API was reverse-engineered from the web 
   - `update` changes **only what you change**. The API's PUT replaces the whole ticket, so the CLI fetches the ticket, merges your edits and sends the complete object.
   - In the interactive menu, every prompt shows the current value: press Enter to keep it.
 - **Custom fields**: `fields`, `field-add`, `field-rename`, `field-delete`, and setting values on tickets.
+- **Views**:
+  - `board`: a kanban board with one column per stage.
+  - `deps TF-12`: a dependency tree that shows open blockers and **detects cycles**. The API accepts A → B → A.
+  - `stats`: counts per stage, % done, oldest open ticket.
+- **Shortcuts**: `start` / `review` / `close` / `reopen` move one or many tickets at once (`close TF-1 TF-2 TF-3`) and keep every other field. One bad ref doesn't stop the rest.
+- **Duplicate protection**: the API accepts duplicate ticket titles, so `create` warns when one already exists and asks before creating another. A duplicate custom-field name gets a clear message that says what to do instead.
 - **Two modes**: an interactive menu, plus subcommands for scripts. `--json` gives raw output for piping into `jq`.
 - **Resilient**: rate limits (50 requests/minute) are handled by waiting the `Retry-After` time, with a countdown on screen. Network errors and 5xx responses are retried for safe (idempotent) requests. Every request has a timeout.
 - **Clear errors**: TicketForge returns HTTP 400 for almost everything, so errors are mapped by the API's error code (`not_found`, `forbidden`, ...). The message says what to do, not just what failed.
 - **Observability**: a structured JSON-lines log of every request and action, with no secrets.
-- **Tested**: 79 tests, test-first, using scrubbed real API responses.
+- **Tested**: 94 tests, test-first, using scrubbed real API responses.
 
 ## Installation
 
@@ -89,6 +95,46 @@ python -m ticketforge list --json | jq -r '.[] | select(.stage=="open") | .ref'
 python -m ticketforge <command> --help                       # options for any command
 ```
 
+### Views and shortcuts
+
+```bash
+python -m ticketforge board                  # kanban: Open | In progress | Review | Closed
+python -m ticketforge deps TF-892            # dependency tree, blockers, cycles
+python -m ticketforge stats                  # counts per stage, % done, oldest open
+
+python -m ticketforge start TF-886           # → in_progress
+python -m ticketforge review TF-886 TF-887   # → review (several at once)
+python -m ticketforge close TF-886 TF-887    # → closed
+python -m ticketforge reopen TF-886          # → open
+
+python -m ticketforge create --title "Rotate API keys"                    # warns if the title already exists
+python -m ticketforge create --title "Rotate API keys" --allow-duplicate  # create it anyway
+```
+
+Example output, from real runs:
+
+```
+$ ticketforge deps TF-881
+TF-881 First ticket (renamed) in_progress
+└── TF-882 Second review
+    └── ↻ TF-881 (cycle)
+⚠ Dependency cycle: TF-881 → TF-882 → TF-881
+⛔ Blocked by: TF-882
+
+$ ticketforge close TF-886 TF-887 TF-99999
+┌──────────┬───────────────────┬───────────────────────────────────────────────┐
+│ Ref      │ Title             │ Result                                        │
+├──────────┼───────────────────┼───────────────────────────────────────────────┤
+│ TF-886   │ Rotate API keys   │ open → closed                                 │
+│ TF-887   │ Add audit logging │ open → closed                                 │
+│ TF-99999 │                   │ ✗ Not found. workitem TF-99999 does not exist │
+└──────────┴───────────────────┴───────────────────────────────────────────────┘
+
+$ ticketforge create --title "rotate api keys"
+✗ TF-886 already has the title 'Rotate API keys' (closed). Create another ticket with the same title?
+  Pass --allow-duplicate to do it anyway.
+```
+
 Exit codes: `0` success, `1` API or network error, `2` invalid input or not configured, `130` interrupted.
 
 ## API notes (reverse engineering)
@@ -112,6 +158,8 @@ Behaviour that shaped the client:
 - **Rate limit:** 50 requests per 60 s per user. `X-Ratelimit-Limit` and `X-Ratelimit-Remaining` headers, plus `X-Ratelimit-Reset` as an ISO timestamp. A 429 includes `Retry-After` in seconds.
 - **Pagination:** the cursor is `"<created ISO>:<id>"`. Page sizes above 5 silently fall back to 5.
 - **Validation:** title required; stage must be one of `open`, `in_progress`, `review`, `closed`; dependencies must exist and can't include the ticket itself; custom fields must be defined before use.
+- **Duplicates:** ticket titles may repeat, because tickets are identified by `ref`. Custom-field names must be unique per user: a repeat returns `400 {"err": "duplicate"}`, which the web app only shows as small red text at the bottom of the form.
+- **Dependency cycles** are accepted: A can depend on B while B depends on A.
 
 ## Design
 
@@ -129,10 +177,19 @@ ticketforge/
 - **Actions are data.** Each action declares its inputs (type, required, default, choices). The interactive prompts, the `--flags`, validation and `--help` are all generated from that, so they can't drift apart. Adding an endpoint takes one decorated function.
 - **Safe updates.** Since PUT replaces the whole ticket, `update` does fetch, merge, PUT. It reports which fields changed and sends nothing if nothing changed.
 - **Validate before the network.** Ticket refs, stages, numbers and custom-field syntax are checked locally, so typos get an instant, specific message.
+- **Data and views are separate.** `board`, `deps` and `stats` return plain data and use an optional renderer for their view (columns, tree, bars), so `--json` gives the same information for scripts.
+- **One confirmation mechanism for both modes.** When an action needs a "yes" (such as a duplicate title), it raises `ConfirmationRequired`. The interactive menu asks and runs it again; scripted mode exits with a message naming the flag that says yes (`--allow-duplicate`).
 
 ## Rate limits & pagination
 
 - `list` follows `nextCursor` until it has `--limit` tickets, and never fetches a page it doesn't need. One request returns at most 5 tickets, so `--limit 20` costs about 4 requests of the 50 per minute.
+- **Request cost of each command:**
+  - `board` and `stats`: one request per 5 tickets.
+  - `deps`: one per ticket in the tree, each fetched once, capped at 50.
+  - `start` / `close` and the other shortcuts: two per ticket (read, then save).
+  - `create`: also scans up to 200 existing titles for duplicates.
+
+  Big runs will hit the limit; the client then waits instead of failing.
 - On a 429 the client waits the `Retry-After` time (up to 60 s) and retries; the spinner shows the countdown. A longer wait is reported instead of hanging. A warning is shown when 10% or less of the budget is left.
 - Real run (18 back-to-back `list` commands, 55 requests): the warning fired at 5, 4 and 1 remaining. Then a 429 arrived, the client waited 7 s and continued, and all 18 commands succeeded. Excerpt from `logs/ticketforge.log`:
 
@@ -169,11 +226,12 @@ jq -c 'select(.event=="http_request" and .status>=400)' logs/ticketforge.log
 pytest -q
 ```
 
-79 tests, with HTTP mocked using `responses`, so no network is needed. They cover:
+94 tests, with HTTP mocked using `responses`, so no network is needed. They cover:
 - **Actions**, against scrubbed real responses: pagination and limits, update merge semantics, clearing fields, custom fields, validation.
 - **The HTTP client:** retries, `Retry-After` and the ISO reset header, error-code mapping, the host allowlist.
 - **Setup:** existing account, wrong password, registration, and the keyring with env overrides.
-- **The interactive update flow.**
+- **The interactive flows:** update with prefilled values, and the duplicate-title confirmation.
+- **Extras:** board grouping, dependency tree with cycles and blockers, bulk shortcuts with partial failure, stats.
 - **Security and logging behaviour.**
 
 Built test-first: each feature's tests were written and seen failing before the code. The git history shows the steps.
@@ -191,7 +249,9 @@ Both recordings are real sessions against the live API (rich's terminal recordin
 - **Only your own tickets** are listed and viewable, because the API scopes everything to the logged-in user.
 - **No server-side filters were found** (stage, search), so the stage filter runs on the client after paging through results.
 - **Possible lost update:** two people editing the same ticket at once could overwrite each other. The API has no ETags or versions, so the CLI can't detect this.
-- **Dependency cycles** (A depends on B, B depends on A) are accepted by the API, and the CLI doesn't block them.
+- **Dependency cycles** (A depends on B, B depends on A) are accepted by the API. `deps` detects and reports them, but `create` and `update` don't block them.
+- **The duplicate-title check** looks at your newest 200 tickets. An older duplicate isn't detected.
+- **Bulk shortcuts aren't atomic:** each ticket is updated on its own, and the result table shows which succeeded.
 - **Deleting tickets** isn't supported: no delete endpoint exists in the app.
 - **Cursor format:** the CLI passes the API's cursor through unchanged and doesn't rely on its internal format.
 - **Retry policy:** the API's `retryable` flag is logged, but retries follow HTTP semantics (429/5xx on safe methods). The flag is `true` even for a malformed-JSON 400, which retrying wouldn't fix.
@@ -202,6 +262,7 @@ I used **Claude Code** (Anthropic's AI coding assistant) throughout this assignm
 - **Preparation (the day before):** with its help, I built a generic REST-integration CLI template (HTTP client, actions, terminal UI, logging), which this project starts from. The first commit says so.
 - **Reverse engineering:** it downloaded and read the minified JS bundles, and ran the `curl` probes that mapped the API's behaviour.
 - **Implementation:** we worked test-first. It wrote the tests and code for each step, and I reviewed and ran them.
+- **Extra commands:** I noticed the duplicate behaviour (repeatable ticket titles, the hidden duplicate-field error) while testing the web app. It suggested the extra commands, and I chose which to build.
 - **Documentation:** it drafted this README.
 
-I made the design decisions (keyring storage, fetch-merge-PUT updates, error mapping by code, generated subcommands), reviewed the code, and verified every feature against the live API.
+I made the design decisions (keyring storage, fetch-merge-PUT updates, error mapping by code, generated subcommands, which extras to add), reviewed the code, and verified every feature against the live API.
