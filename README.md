@@ -12,6 +12,7 @@ TicketForge has no public API docs. The API was reverse-engineered from the web 
 - **Tickets**: `list` (automatic pagination, stage filter), `show`, `create`, `update`.
   - `update` changes **only what you change**. The API's PUT replaces the whole ticket, so the CLI fetches the ticket, merges your edits and sends the complete object.
   - In the interactive menu, every prompt shows the current value: press Enter to keep it.
+- **Delete**: `delete TF-12` uses an endpoint the web app never calls (found by asking the server which methods it allows). It asks for confirmation and warns first if other tickets depend on the ticket, because the API silently strips those links.
 - **Custom fields**: `fields`, `field-add`, `field-rename`, `field-delete`, and setting values on tickets.
 - **Views**:
   - `board`: a kanban board with one column per stage.
@@ -23,7 +24,7 @@ TicketForge has no public API docs. The API was reverse-engineered from the web 
 - **Resilient**: rate limits (50 requests/minute) are handled by waiting the `Retry-After` time, with a countdown on screen. Network errors and 5xx responses are retried for safe (idempotent) requests. Every request has a timeout.
 - **Clear errors**: TicketForge returns HTTP 400 for almost everything, so errors are mapped by the API's error code (`not_found`, `forbidden`, ...). The message says what to do, not just what failed.
 - **Observability**: a structured JSON-lines log of every request and action, with no secrets.
-- **Tested**: 99 tests, test-first, using scrubbed real API responses.
+- **Tested**: 104 tests, test-first, using scrubbed real API responses.
 
 ## Installation
 
@@ -88,6 +89,9 @@ python -m ticketforge update TF-885 --stage review           # only the stage ch
 python -m ticketforge update TF-885 --title "New title" --description -   # '-' clears the description
 python -m ticketforge update TF-885 --custom-fields "priority=low, team=sec"   # merged; 'priority=' removes it
 
+python -m ticketforge delete TF-885 --yes                    # warns and stops if other tickets depend on it
+python -m ticketforge delete TF-885 --yes --force            # delete anyway; the API removes those links
+
 python -m ticketforge fields
 python -m ticketforge field-add --name priority --label Priority
 python -m ticketforge field-rename --name priority --label Urgency
@@ -142,7 +146,7 @@ Exit codes: `0` success, `1` API or network error, `2` invalid input or not conf
 
 ## API notes (reverse engineering)
 
-**How:** I downloaded the web app's Next.js JavaScript bundles and read every `fetch()` call, page by page: `/login`, `/register`, `/dashboard`, `/ticket/[ref]`. Then I confirmed each endpoint's real behaviour with `curl`: response shapes, validation, error codes, limits. This also found endpoints that are easy to miss in the UI, such as custom-field management.
+**How:** I downloaded the web app's Next.js JavaScript bundles and read every `fetch()` call, page by page: `/login`, `/register`, `/dashboard`, `/ticket/[ref]`. Then I confirmed each endpoint's real behaviour with `curl`: response shapes, validation, error codes, limits. This also found endpoints that are easy to miss in the UI, such as custom-field management. Finally I sent `OPTIONS` requests to ask the server which methods each path allows, which revealed a ticket `DELETE` that the web app never uses.
 
 Base URL: `https://integrations-assignment-ticketforge.vercel.app/api/tforge`. Auth: **HTTP Basic** on every request.
 
@@ -153,6 +157,7 @@ Base URL: `https://integrations-assignment-ticketforge.vercel.app/api/tforge`. A
 | POST | `/workitem/publish` | `{title, description?, dependsOn?, customFields?}` | stage is always `open` on create |
 | GET | `/workitem/{ref}` | `?view=deep` | `deep` adds `owner`; other users' tickets → `forbidden` |
 | PUT | `/workitem/{ref}` | `{title, description, stage, dependsOn, customFields}` | **full replacement**: omitted fields are wiped |
+| DELETE | `/workitem/{ref}` | | **not used by the web app**; owner only (`forbidden` otherwise) |
 | GET / POST | `/custom-fields` | `{name, label}` | name `[A-Za-z0-9_]+`, unique per user |
 | PUT / DELETE | `/custom-fields/{id}` | `{label}` | |
 
@@ -163,6 +168,7 @@ Behaviour that shaped the client:
 - **Validation:** title required; stage must be one of `open`, `in_progress`, `review`, `closed`; dependencies must exist and can't include the ticket itself; custom fields must be defined before use.
 - **Duplicates:** ticket titles may repeat, because tickets are identified by `ref`. Custom-field names must be unique per user: a repeat returns `400 {"err": "duplicate"}`, which the web app only shows as small red text at the bottom of the form.
 - **Dependency cycles** are accepted: A can depend on B while B depends on A.
+- **Delete side effects:** deleting a ticket silently removes it from other tickets' `dependsOn`, and its number can be reused: after deleting the newest ticket, the next new one gets the same ref.
 
 ## Design
 
@@ -193,6 +199,7 @@ A few decisions I made and why:
   - `deps`: one per ticket in the tree, each fetched once, capped at 50.
   - `start` / `close` and the other shortcuts: two per ticket (read, then save).
   - `create`: also scans up to 200 existing titles for duplicates.
+  - `delete`: reads up to 25 of your other tickets to find dependents (skipped with `--force`).
 
   Big runs will hit the limit; the client then waits instead of failing.
 - On a 429 the client waits the `Retry-After` time (up to 60 s) and retries; the spinner shows the countdown. A longer wait is reported instead of hanging. A warning is shown when 10% or less of the budget is left.
@@ -219,7 +226,7 @@ Since the brief invites reverse engineering, I also probed the API the way I'd t
 
 | Check | Result |
 |---|---|
-| Authorization / IDOR: one account reading, updating, or depending on another's ticket | Blocked (`forbidden`) in every case; a user's list only returns their own tickets |
+| Authorization / IDOR: one account reading, updating, deleting, or depending on another's ticket | Blocked (`forbidden`) in every case; a user's list only returns their own tickets |
 | Auth coverage: every endpoint with missing, malformed, or wrong-scheme credentials | `401` every time |
 | Mass assignment: `owner`, `id`, `ref`, `isAdmin`, `stage` sent on create | Ignored; the server assigns its own `ref` and starts tickets `open` |
 | Injection in `ref` path, `limit`, and `cursor`, and SQL/HTML-ish strings stored as data | Treated as literal values / clean validation errors; stored strings return verbatim, so the data layer is parameterized |
@@ -244,7 +251,7 @@ jq -c 'select(.event=="http_request" and .status>=400)' logs/ticketforge.log
 pytest -q
 ```
 
-99 tests, with HTTP mocked using `responses`, so no network is needed. They cover:
+104 tests, with HTTP mocked using `responses`, so no network is needed. They cover:
 - **Actions**, against scrubbed real responses: pagination and limits, update merge semantics, clearing fields, custom fields, validation.
 - **The HTTP client:** retries, `Retry-After` and the ISO reset header, error-code mapping, the host allowlist.
 - **Setup:** existing account, wrong password, registration, and the keyring with env overrides.
@@ -290,7 +297,8 @@ The rate-limit handling is shown with a real log excerpt under [Rate limits & pa
 - **Dependency cycles** (A depends on B, B depends on A) are accepted by the API. `deps` detects and reports them, but `create` and `update` don't block them.
 - **The duplicate-title check** looks at your newest 200 tickets. An older duplicate isn't detected.
 - **Bulk shortcuts aren't atomic:** each ticket is updated on its own, and the result table shows which succeeded.
-- **Deleting tickets** isn't supported: no delete endpoint exists in the app.
+- **Ticket numbers are reused** after a delete (server behaviour), so a ref saved somewhere else could later point at a different ticket.
+- **The dependents check** before `delete` looks at your newest 25 tickets. An older dependent isn't detected, and the API will still remove its link.
 - **Cursor format:** the CLI passes the API's cursor through unchanged and doesn't rely on its internal format.
 - **Retry policy:** the API's `retryable` flag is logged, but retries follow HTTP semantics (429/5xx on safe methods). The flag is `true` even for a malformed-JSON 400, which retrying wouldn't fix.
 

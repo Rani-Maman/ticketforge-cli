@@ -131,3 +131,42 @@ def test_stats_counts_and_highlights(api, run_action):
     assert stats["oldest_open"]["ref"] == "TF-1"
     text = render_text(ticketforge.get("stats").renderer(stats))
     assert "Oldest open" in text and "25%" in text
+
+
+# ---------------------------------------------------------------- delete (hidden endpoint, found via OPTIONS)
+def test_delete_checks_dependents_then_deletes(api, run_action):
+    api.get(f"{API}/workitem/TF-5", json={"workitem": t("TF-5", "old idea")})
+    api.get(f"{API}/workitems/mine", json=page(t("TF-6"), t("TF-5")))
+    api.get(f"{API}/workitem/TF-6", json={"workitem": t("TF-6", depends=["TF-1"])})
+    api.delete(f"{API}/workitem/TF-5", json={"message": "workitem TF-5 deleted successfully"})
+    result = run_action(ticketforge, "delete", ref="tf-5")
+    assert result["ref"] == "TF-5" and result["title"] == "old idea" and result["result"] == "deleted"
+    assert api.calls[-1].request.method == "DELETE"
+
+
+def test_delete_warns_when_other_tickets_depend_on_it(api, run_action):
+    api.get(f"{API}/workitem/TF-5", json={"workitem": t("TF-5", "base")})
+    api.get(f"{API}/workitems/mine", json=page(t("TF-6"), t("TF-5")))
+    api.get(f"{API}/workitem/TF-6", json={"workitem": t("TF-6", depends=["TF-5"])})
+    with pytest.raises(ConfirmationRequired, match="TF-6") as info:
+        run_action(ticketforge, "delete", ref="TF-5")
+    assert info.value.override == {"force": True}
+    assert all(c.request.method != "DELETE" for c in api.calls)
+
+
+def test_delete_forced_skips_the_dependents_scan(api, run_action):
+    api.get(f"{API}/workitem/TF-5", json={"workitem": t("TF-5", "base")})
+    api.delete(f"{API}/workitem/TF-5", json={"message": "deleted"})
+    assert run_action(ticketforge, "delete", ref="TF-5", force="yes")["result"] == "deleted"
+
+
+def test_delete_missing_ticket_sends_no_delete(api, run_action):
+    from ticketforge.errors import NotFoundError
+    api.get(f"{API}/workitem/TF-99", status=400,
+            json={"err": "not_found", "message": "workitem TF-99 does not exist", "retryable": False})
+    with pytest.raises(NotFoundError):
+        run_action(ticketforge, "delete", ref="TF-99")
+
+
+def test_delete_is_marked_destructive():
+    assert ticketforge.get("delete").destructive

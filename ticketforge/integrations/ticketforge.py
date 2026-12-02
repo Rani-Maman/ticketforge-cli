@@ -311,6 +311,39 @@ def delete_field(client: ApiClient, name: str):
     return None
 
 
+DEPENDENTS_SCAN = 25  # the list endpoint has no dependsOn, so each ticket costs one request
+
+
+def find_dependents(client: ApiClient, ref: str) -> list[str]:
+    """My newest tickets that depend on ``ref`` (the API strips those links silently on delete)."""
+    found = []
+    for item in islice((t for t in iter_tickets(client) if t["ref"] != ref), DEPENDENTS_SCAN):
+        if ref in (get_ticket(client, item["ref"]).get("dependsOn") or []):
+            found.append(item["ref"])
+    return found
+
+
+@ticketforge.action(
+    "delete", "Delete a ticket",
+    "Permanently deletes one of your tickets. Not in the web app; the API allows it.",
+    inputs=(REF, Input("force", "Delete even if other tickets depend on it", type="boolean", default=False,
+                       prompt=False)),
+    destructive=True,
+)
+def delete_ticket(client: ApiClient, ref: str, force: bool = False):
+    ref = normalize_ref(ref)
+    ticket = get_ticket(client, ref)  # clean not_found / forbidden before anything else
+    if not force:
+        dependents = find_dependents(client, ref)
+        if dependents:
+            raise ConfirmationRequired(
+                f"{', '.join(dependents)} {'depends' if len(dependents) == 1 else 'depend'} on {ref}; "
+                f"deleting it removes that link. Delete anyway?",
+                {"force": True})
+    client.delete(ref_path(ref))
+    return {"ref": ref, "title": ticket["title"], "result": "deleted"}
+
+
 # ---------------------------------------------------------------- board
 def render_board(board: dict[str, list]) -> Table:
     table = Table(expand=True, title="Ticket board", title_style="bold")
