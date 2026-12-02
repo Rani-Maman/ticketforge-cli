@@ -4,7 +4,7 @@ Manage [TicketForge](https://integrations-assignment-ticketforge.vercel.app) tic
 
 TicketForge has no public API docs. The API was reverse-engineered from the web app; see [API notes](#api-notes-reverse-engineering).
 
-![TicketForge CLI demo](docs/demo.gif)
+![TicketForge board view](docs/screenshots/02_board.png)
 
 ## Features
 
@@ -236,10 +236,7 @@ Built test-first: each feature's tests were written and seen failing before the 
 
 ## Evidence
 
-All images below are screenshots of **real runs against the live API**, not mock-ups.
-
-- **[docs/demo.gif](docs/demo.gif)** (shown at the top): steps through list, board, update, dependency tree, bulk close, stats and error handling.
-- Individual screenshots in **[docs/screenshots/](docs/screenshots/)**:
+All images below are screenshots of **real runs against the live API**, not mock-ups. Full-size files are in **[docs/screenshots/](docs/screenshots/)**.
 
 | | |
 |---|---|
