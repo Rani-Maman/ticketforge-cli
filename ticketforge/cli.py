@@ -178,7 +178,9 @@ def run_setup(integration: Integration) -> ApiClient | None:
 
     path = settings.save(api_address, username, password)
     log.info("setup completed", extra={"event": "setup_completed", "api_address": api_address})
-    console.print(f"[green]✓[/] Connected as [bold]{escape(username)}[/]. Settings saved to {escape(str(path))}\n")
+    console.print(f"[green]✓[/] Connected as [bold]{escape(username)}[/].")
+    console.print(f"  [dim]Config (URL + username):[/] {escape(str(path))}")
+    console.print("  [dim]Password:[/] OS credential store (Credential Manager on Windows), not in any file\n")
     return client
 
 
