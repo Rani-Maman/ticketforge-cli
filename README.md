@@ -4,7 +4,7 @@ Manage [TicketForge](https://integrations-assignment-ticketforge.vercel.app) tic
 
 TicketForge has no public API docs. The API was reverse-engineered from the web app; see [API notes](#api-notes-reverse-engineering).
 
-![Listing and updating tickets](docs/demo-commands.svg)
+![TicketForge CLI demo](docs/demo.gif)
 
 ## Features
 
@@ -68,8 +68,6 @@ python -m ticketforge
 ```
 
 Pick an action by number or name. Required inputs are re-asked until valid, defaults are shown in brackets, Ctrl+C cancels the current step, and `q` quits. Results can be saved as JSON.
-
-![Interactive update with current values as defaults](docs/demo-interactive.svg)
 
 ### Commands
 
@@ -238,9 +236,20 @@ Built test-first: each feature's tests were written and seen failing before the 
 
 ## Evidence
 
-Both recordings are real sessions against the live API (rich's terminal recording, saved as SVG):
-- [docs/demo-commands.svg](docs/demo-commands.svg): `test`, `create` with a dependency and a custom field, `list` across pages, `update` (and an update with nothing to change), the stage filter, and error handling for another user's ticket and a missing dependency.
-- [docs/demo-interactive.svg](docs/demo-interactive.svg): the interactive menu; `update` showing current values as defaults.
+All images below are screenshots of **real runs against the live API**, not mock-ups.
+
+- **[docs/demo.gif](docs/demo.gif)** (shown at the top): steps through list, board, update, dependency tree, bulk close, stats and error handling.
+- Individual screenshots in **[docs/screenshots/](docs/screenshots/)**:
+
+| | |
+|---|---|
+| ![list](docs/screenshots/01_list.png) | ![board](docs/screenshots/02_board.png) |
+| `list`: paginated table | `board`: kanban by stage |
+| ![deps](docs/screenshots/04_deps.png) | ![stats](docs/screenshots/06_stats.png) |
+| `deps`: tree + cycle detection + blockers | `stats`: counts, progress, oldest open |
+| ![shortcuts](docs/screenshots/05_shortcuts.png) | ![errors](docs/screenshots/07_errors.png) |
+| `close`: bulk, with one failure | duplicate-title and not-found handling |
+
 - The rate-limit run above, with its log excerpt.
 
 ## Assumptions & limitations
