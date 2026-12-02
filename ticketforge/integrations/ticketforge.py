@@ -13,6 +13,7 @@ verified with curl (see README "API notes"). Key facts that shape this module:
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from itertools import islice
 from typing import Any
 from urllib.parse import quote
@@ -60,7 +61,13 @@ def parse_custom_fields(raw: str) -> dict[str, str]:
 
 
 def short_time(iso: str | None) -> str:
-    return (iso or "")[:16].replace("T", " ")
+    """API timestamps are UTC (``...Z``); show them in the user's local time."""
+    if not iso:
+        return ""
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d %H:%M")
+    except ValueError:
+        return iso
 
 
 def format_custom_fields(fields: dict | None) -> str:

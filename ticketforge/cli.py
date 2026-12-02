@@ -71,6 +71,8 @@ def render(result: Any, columns: tuple[str, ...] = ()) -> None:
         table.add_column(style="bold cyan")
         table.add_column()
         for key, value in result.items():
+            if value in (None, ""):  # e.g. 'owner' isn't returned by create: don't show blank rows
+                continue
             table.add_row(escape(key.replace("_", " ").title()), escape(str(value)))
         console.print(Panel(table, expand=False))
     else:

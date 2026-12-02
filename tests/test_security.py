@@ -50,3 +50,9 @@ def test_secret_echoed_in_pagination_link_is_not_logged(caplog):
     with caplog.at_level(logging.DEBUG, logger="ticketforge"):
         assert list(client.paginate("/items")) == [1, 2]
     assert "SECRET" not in caplog.text
+
+
+def test_detail_view_hides_empty_values(capsys):
+    render({"title": "x", "owner": "", "updated": None})
+    out = capsys.readouterr().out
+    assert "Title" in out and "Owner" not in out and "Updated" not in out

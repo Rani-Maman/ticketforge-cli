@@ -7,7 +7,7 @@ import pytest
 from responses import matchers
 
 from ticketforge.errors import NotFoundError, ValidationError
-from ticketforge.integrations.ticketforge import ticketforge
+from ticketforge.integrations.ticketforge import short_time, ticketforge
 
 API = "https://integrations-assignment-ticketforge.vercel.app/api/tforge"
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -33,7 +33,7 @@ def test_list_follows_cursor_pagination(api, run_action):
     rows = run_action(ticketforge, "list", limit=50)
     assert [r["ref"] for r in rows] == ["TF-3", "TF-2", "TF-1"]
     assert rows[1] == {"ref": "TF-2", "title": "Write docs", "stage": "review", "description": "desc here",
-                       "updated": "2026-12-02 07:03"}
+                       "updated": short_time("2026-12-02T07:03:14.562Z")}
 
 
 def test_list_stops_at_limit_without_fetching_more_pages(api, run_action):
@@ -153,3 +153,12 @@ def test_field_delete_unknown_name(api, run_action):
     api.get(f"{API}/custom-fields", json=fx("custom_fields.json"))
     with pytest.raises(ValidationError, match="No custom field named 'nope'"):
         run_action(ticketforge, "field-delete", name="nope")
+
+
+def test_times_are_shown_in_local_time():
+    from datetime import datetime
+
+    from ticketforge.integrations.ticketforge import short_time
+    expected = datetime.fromisoformat("2026-12-02T07:03:14.562+00:00").astimezone().strftime("%Y-%m-%d %H:%M")
+    assert short_time("2026-12-02T07:03:14.562Z") == expected
+    assert short_time(None) == "" and short_time("garbage") == "garbage"
