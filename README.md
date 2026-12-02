@@ -254,6 +254,12 @@ Built test-first: each feature's tests were written and seen failing before the 
 
 All images below are screenshots of **real runs against the live API**, not mock-ups. Full-size files are in **[docs/screenshots/](docs/screenshots/)**.
 
+Interactive mode (`python -m ticketforge` with no command): one session, every action in a menu.
+
+![interactive menu](docs/screenshots/08_menu.png)
+
+Scripted mode, one command per run:
+
 | | |
 |---|---|
 | ![list](docs/screenshots/01_list.png) | ![board](docs/screenshots/02_board.png) |
@@ -262,6 +268,8 @@ All images below are screenshots of **real runs against the live API**, not mock
 | `deps`: tree + cycle detection + blockers | `stats`: counts, progress, oldest open |
 | ![shortcuts](docs/screenshots/05_shortcuts.png) | ![errors](docs/screenshots/07_errors.png) |
 | `close`: bulk, with one failure | duplicate-title and not-found handling |
+| ![update](docs/screenshots/03_update.png) | |
+| `update`: only the stage changes, dependency kept | |
 
 - The rate-limit run above, with its log excerpt.
 
