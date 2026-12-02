@@ -99,3 +99,9 @@ def test_clear_removes_config_and_password(kr, tmp_path):
     settings.save("https://tf.test", "alice", "s3cret")
     settings.clear()
     assert not (tmp_path / "config.json").exists() and kr.store == {}
+
+
+def test_config_file_that_is_not_an_object_is_rejected_cleanly(kr, tmp_path):
+    (tmp_path / "config.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(ConfigError, match="setup"):
+        settings.load_connection()

@@ -72,7 +72,7 @@ def render(result: Any, columns: tuple[str, ...] = (), renderer=None) -> None:
     elif isinstance(result, dict):
         table = Table(show_header=False, box=None, padding=(0, 2))
         table.add_column(style="bold cyan")
-        table.add_column()
+        table.add_column(overflow="fold")  # wrap long descriptions instead of cutting them off
         for key, value in result.items():
             if value in (None, ""):  # e.g. 'owner' isn't returned by create: don't show blank rows
                 continue
@@ -444,7 +444,7 @@ def main(argv: list[str] | None = None, integration: Integration = INTEGRATION) 
     except IntegrationError as exc:
         show_error(exc)
         return 1
-    except KeyboardInterrupt:
+    except (KeyboardInterrupt, EOFError):
         err_console.print("\n[dim]Interrupted.[/]")
         return 130
     except Exception:

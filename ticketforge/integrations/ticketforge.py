@@ -52,7 +52,8 @@ def ref_path(ref: str) -> str:
 
 
 def parse_refs(raw: str) -> list[str]:
-    return [normalize_ref(part) for part in raw.split(",") if part.strip()]
+    # de-duplicate (case-insensitively) while keeping the order the user typed
+    return list(dict.fromkeys(normalize_ref(part) for part in raw.split(",") if part.strip()))
 
 
 def parse_custom_fields(raw: str) -> dict[str, str]:

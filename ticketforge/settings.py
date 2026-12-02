@@ -62,11 +62,14 @@ def _keyring_user(api_address: str, username: str) -> str:
 
 def read_config() -> dict:
     try:
-        return json.loads(config_path().read_text(encoding="utf-8"))
+        data = json.loads(config_path().read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as exc:
         raise ConfigError(f"Could not read {config_path()}: {exc}. Run 'ticketforge setup' again.") from None
+    if not isinstance(data, dict):  # a hand-edited or corrupted file that isn't a JSON object
+        raise ConfigError(f"{config_path()} is not a valid config. Run 'ticketforge setup' again.")
+    return data
 
 
 def save(url: str, username: str, password: str) -> Path:

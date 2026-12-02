@@ -168,3 +168,8 @@ def test_times_are_shown_in_local_time():
     expected = datetime.fromisoformat("2026-12-02T07:03:14.562+00:00").astimezone().strftime("%Y-%m-%d %H:%M")
     assert short_time("2026-12-02T07:03:14.562Z") == expected
     assert short_time(None) == "" and short_time("garbage") == "garbage"
+
+
+def test_parse_refs_deduplicates_preserving_order():
+    from ticketforge.integrations.ticketforge import parse_refs
+    assert parse_refs("TF-5, TF-5, tf-5, TF-6") == ["TF-5", "TF-6"]

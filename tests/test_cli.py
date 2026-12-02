@@ -140,3 +140,14 @@ def test_bulk_shortcut_takes_several_refs(api, logged_in):
     for ref in ("TF-1", "TF-2"):
         api.get(f"{API}/workitem/{ref}", json={"workitem": {"ref": ref, "title": "x", "stage": "closed"}})
     assert cli.main(["close", "TF-1", "TF-2"]) == 0
+
+
+def test_setup_eof_exits_cleanly_not_a_crash(store, monkeypatch, capsys):
+    # no saved config + closed stdin: must not print "this is a bug"
+    def eof(*a, **k):
+        raise EOFError
+
+    monkeypatch.setattr(cli.Prompt, "ask", eof)
+    code = cli.main([])
+    assert code in (1, 130)
+    assert "this is a bug" not in capsys.readouterr().err
