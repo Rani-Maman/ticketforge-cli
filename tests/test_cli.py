@@ -151,3 +151,15 @@ def test_setup_eof_exits_cleanly_not_a_crash(store, monkeypatch, capsys):
     code = cli.main([])
     assert code in (1, 130)
     assert "this is a bug" not in capsys.readouterr().err
+
+
+def test_help_command_lists_commands(capsys):
+    assert cli.main(["help"]) == 0
+    out = capsys.readouterr().out
+    assert "create" in out and "update" in out and "list" in out
+
+
+def test_help_command_describes_one_command(capsys):
+    assert cli.main(["help", "list"]) == 0
+    out = capsys.readouterr().out
+    assert "ticketforge list" in out

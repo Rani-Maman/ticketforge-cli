@@ -143,6 +143,7 @@ def run_setup(integration: Integration) -> ApiClient | None:
         "[dim]Your password is stored in the OS credential store, never in a file.[/]",
         border_style="cyan",
     ))
+    console.print("[dim]Press Enter at a prompt to accept the value shown in (parentheses).[/]\n")
     while True:
         try:
             api_address = settings.normalize_url(
@@ -349,7 +350,7 @@ def run_once(integration: Integration, client: ApiClient, args: argparse.Namespa
 
 
 # --------------------------------------------------------------------------- entrypoint
-BUILTIN_COMMANDS = ("setup", "logout", "test", "actions")
+BUILTIN_COMMANDS = ("setup", "logout", "test", "actions", "help")
 
 
 def build_parser(integration: Integration) -> argparse.ArgumentParser:
@@ -369,6 +370,8 @@ def build_parser(integration: Integration) -> argparse.ArgumentParser:
     sub.add_parser("logout", help="forget saved URL, username and password")
     sub.add_parser("test", help="check the saved connection")
     sub.add_parser("actions", help="list commands and their inputs")
+    help_cmd = sub.add_parser("help", help="show help, or 'help COMMAND' for one command")
+    help_cmd.add_argument("topic", nargs="?", metavar="COMMAND", help="command to describe")
 
     # one subcommand per action, generated from its declared inputs
     for action in integration:
@@ -406,7 +409,8 @@ def _force_utf8_output() -> None:
 
 def main(argv: list[str] | None = None, integration: Integration = INTEGRATION) -> int:
     _force_utf8_output()
-    args = build_parser(integration).parse_args(argv)
+    parser = build_parser(integration)
+    args = parser.parse_args(argv)
     global LOG_PATH
     LOG_PATH = setup_logging(
         args.verbose,
@@ -417,6 +421,15 @@ def main(argv: list[str] | None = None, integration: Integration = INTEGRATION) 
                                        "integration": integration.name, "version": __version__})
 
     try:
+        if args.command == "help":
+            if args.topic:
+                try:
+                    parser.parse_args([args.topic, "--help"])
+                except SystemExit:
+                    pass
+            else:
+                parser.print_help()
+            return 0
         if args.command == "setup":
             return 0 if run_setup(integration) else 1
         if args.command == "logout":

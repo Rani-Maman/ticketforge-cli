@@ -90,7 +90,8 @@ python -m ticketforge field-rename --name priority --label Urgency
 python -m ticketforge field-delete --name priority --yes     # write actions that delete need --yes
 
 python -m ticketforge list --json | jq -r '.[] | select(.stage=="open") | .ref'
-python -m ticketforge <command> --help                       # options for any command
+python -m ticketforge help                                   # all commands at a glance
+python -m ticketforge help update                            # or '<command> --help' for one command
 ```
 
 ### Views and shortcuts
