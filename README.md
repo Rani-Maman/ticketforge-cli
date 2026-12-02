@@ -258,6 +258,10 @@ Built test-first: each feature's tests were written and seen failing before the 
 
 All images below are screenshots of **real runs against the live API**, not mock-ups. Full-size files are in **[docs/screenshots/](docs/screenshots/)**.
 
+Setup: the password is typed hidden, checked live, and stored in the OS credential store.
+
+![setup](docs/screenshots/09_setup.png)
+
 Interactive mode (`python -m ticketforge` with no command): one session, every action in a menu.
 
 ![interactive menu](docs/screenshots/08_menu.png)
