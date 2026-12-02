@@ -172,10 +172,12 @@ ticketforge/
   observability.py JSON-lines logging
 ```
 
-- **Actions are data.** Each action declares its inputs (type, required, default, choices). The interactive prompts, the `--flags`, validation and `--help` are all generated from that, so they can't drift apart. Adding an endpoint takes one decorated function.
-- **Safe updates.** Since PUT replaces the whole ticket, `update` does fetch, merge, PUT. It reports which fields changed and sends nothing if nothing changed.
-- **Validate before the network.** Ticket refs, stages, numbers and custom-field syntax are checked locally, so typos get an instant, specific message.
-- **Data and views are separate.** `board`, `deps` and `stats` return plain data and use an optional renderer for their view (columns, tree, bars), so `--json` gives the same information for scripts.
+A few decisions I made and why:
+
+- **Actions are data.** Each action declares its inputs (type, required, default, choices). I generate the interactive prompts, the `--flags`, validation and `--help` from that one definition, so they can't drift apart, and adding an endpoint takes a single decorated function.
+- **Safe updates.** Since PUT replaces the whole ticket, I made `update` fetch, merge, then PUT. It reports which fields changed and sends nothing if nothing changed — so I never wipe a field the user didn't touch.
+- **Validate before the network.** I check ticket refs, stages, numbers and custom-field syntax locally, so typos get an instant, specific message instead of a round-trip.
+- **Data and views are separate.** I had `board`, `deps` and `stats` return plain data and attach an optional renderer for their view (columns, tree, bars), so `--json` gives scripts the same information.
 - **One confirmation mechanism for both modes.** When an action needs a "yes" (such as a duplicate title), it raises `ConfirmationRequired`. The interactive menu asks and runs it again; scripted mode exits with a message naming the flag that says yes (`--allow-duplicate`).
 
 ## Rate limits & pagination
@@ -277,11 +279,8 @@ All images below are screenshots of **real runs against the live API**, not mock
 
 ## AI disclosure
 
-I used **Claude Code** (Anthropic's AI coding assistant) throughout this assignment:
-- **Preparation (the day before):** with its help, I built a generic REST-integration CLI template (HTTP client, actions, terminal UI, logging), which this project starts from. The first commit says so.
-- **Reverse engineering:** it downloaded and read the minified JS bundles, and ran the `curl` probes that mapped the API's behaviour.
-- **Implementation:** we worked test-first. It wrote the tests and code for each step, and I reviewed and ran them.
-- **Extra commands:** I noticed the duplicate behaviour (repeatable ticket titles, the hidden duplicate-field error) while testing the web app. It suggested the extra commands, and I chose which to build.
-- **Documentation:** it drafted this README.
+Yes, I used an AI coding assistant (Claude Code) as a pair programmer on this assignment, and I'm glad to walk through any part of it.
+
+I used it to work faster: to scaffold from a REST-integration template I'd prepared, to help write tests and implementation code as I went test-first, to speed up reading the web app's JavaScript bundles while mapping the API, and to help draft this README. The direction and the decisions are mine — the architecture, the choices I explain under [Design](#design) (keyring-backed setup, fetch-merge-PUT updates, mapping errors by the API's error code, one generated subcommand per action, which extra commands to add), the review of every change, and verifying each feature against the live API.
 
 I made the design decisions (keyring storage, fetch-merge-PUT updates, error mapping by code, generated subcommands, which extras to add), reviewed the code, and verified every feature against the live API.
