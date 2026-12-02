@@ -27,10 +27,11 @@ class NetworkError(IntegrationError):
 class ApiError(IntegrationError):
     """The API answered with a non-success status."""
 
-    def __init__(self, message: str, status: int | None = None, details: object = None):
+    def __init__(self, message: str, status: int | None = None, details: object = None, code: str | None = None):
         super().__init__(message)
         self.status = status
         self.details = details
+        self.code = code  # API error code from the body, e.g. "not_found"
 
 
 class AuthError(ApiError):

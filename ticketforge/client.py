@@ -16,6 +16,7 @@ import email.utils
 import logging
 import random
 import time
+from datetime import datetime
 from typing import Any, Callable, Iterator, Optional
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
@@ -37,6 +38,13 @@ log = logging.getLogger(__name__)
 
 IDEMPOTENT_METHODS = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+# error codes in the response body -> error type (checked in addition to the HTTP status)
+ERROR_CODES = {
+    "unauthorized": AuthError,
+    "forbidden": ForbiddenError,
+    "not_found": NotFoundError,
+    "rate_limit_exceeded": RateLimitError,
+}
 # provider request ids: quote these when reporting an issue to the vendor's support
 REQUEST_ID_HEADERS = ("X-Request-Id", "X-GitHub-Request-Id", "Request-Id", "X-Amzn-RequestId", "CF-Ray")
 
@@ -304,9 +312,25 @@ class ApiClient:
         reset = resp.headers.get("X-RateLimit-Reset")
         if reset and resp.headers.get("X-RateLimit-Remaining") == "0":
             try:
-                return max(0.0, float(reset) - time.time())
+                return max(0.0, float(reset) - time.time())  # epoch seconds (GitHub style)
             except ValueError:
                 pass
+            try:  # ISO-8601 timestamp (TicketForge style: 2026-12-02T07:04:13.228Z)
+                return max(0.0, datetime.fromisoformat(reset.replace("Z", "+00:00")).timestamp() - time.time())
+            except ValueError:
+                pass
+        return None
+
+    @staticmethod
+    def _error_code(resp: requests.Response) -> str | None:
+        try:
+            body = resp.json()
+        except ValueError:
+            return None
+        if isinstance(body, dict):
+            for key in ("err", "code", "error"):
+                if isinstance(body.get(key), str):
+                    return body[key]
         return None
 
     @staticmethod
@@ -328,15 +352,24 @@ class ApiClient:
         if resp.ok:
             return
         status, msg = resp.status_code, self._error_message(resp)
-        if status == 401:
-            raise AuthError(f"Authentication failed (401). Check your API token. {msg}", status, msg)
-        if self._is_rate_limited(resp):
-            raise RateLimitError(f"Rate limit exceeded. {msg}", retry_after=self._retry_after(resp), status=status)
-        if status == 403:
-            raise ForbiddenError(f"Permission denied (403). Your token may lack the required scope. {msg}",
-                                 status, msg)
-        if status == 404:
-            raise NotFoundError(f"Not found (404). {msg}", status, msg)
+        # Some APIs (TicketForge) return 400 for everything and put the meaning in an error code.
+        code = self._error_code(resp)
+        kind = ERROR_CODES.get(code or "")
+
+        def make(cls, text):
+            err = cls(text, status, msg) if cls is not RateLimitError else \
+                RateLimitError(text, retry_after=self._retry_after(resp), status=status)
+            err.code = code
+            return err
+
+        if status == 401 or kind is AuthError:
+            raise make(AuthError, f"Authentication failed. Check your credentials (run setup again). {msg}")
+        if self._is_rate_limited(resp) or kind is RateLimitError:
+            raise make(RateLimitError, f"Rate limit exceeded. {msg}")
+        if status == 403 or kind is ForbiddenError:
+            raise make(ForbiddenError, f"Permission denied. {msg}")
+        if status == 404 or kind is NotFoundError:
+            raise make(NotFoundError, f"Not found. {msg}")
         if 400 <= status < 500:
-            raise ApiError(f"Request rejected ({status}): {msg}", status, msg)
-        raise ApiError(f"The API had a server error ({status}). Try again later. {msg}", status, msg)
+            raise make(ApiError, f"Request rejected: {msg}")
+        raise make(ApiError, f"The API had a server error ({status}). Try again later. {msg}")

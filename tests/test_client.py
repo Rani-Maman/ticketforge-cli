@@ -127,3 +127,29 @@ def test_invalid_api_address():
 
 def test_token_not_in_repr():
     assert "secret" not in repr(Connection(BASE, BearerAuth("secret")))
+
+
+# --- TicketForge-style APIs: everything is HTTP 400, the real meaning is in {"err": "<code>"}
+@pytest.mark.parametrize("code, error", [
+    ("not_found", NotFoundError),
+    ("forbidden", ForbiddenError),
+    ("unauthorized", AuthError),
+    ("invalid_input", ApiError),
+])
+@responses.activate
+def test_error_code_in_body_wins_over_status(client, code, error):
+    responses.get(f"{BASE}/x", status=400, json={"err": code, "message": "api says why", "retryable": False})
+    with pytest.raises(error, match="api says why") as info:
+        client.get("/x")
+    assert type(info.value) is error
+    assert info.value.code == code
+
+
+@responses.activate
+def test_iso_ratelimit_reset_is_understood(client, sleeps):
+    from datetime import datetime, timedelta, timezone
+    reset = (datetime.now(timezone.utc) + timedelta(seconds=5)).isoformat().replace("+00:00", "Z")
+    responses.get(f"{BASE}/x", status=429, headers={"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": reset})
+    responses.get(f"{BASE}/x", json={"ok": True})
+    assert client.get("/x") == {"ok": True}
+    assert 3 <= sleeps[0] <= 6
