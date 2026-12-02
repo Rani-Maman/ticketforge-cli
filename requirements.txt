@@ -1,5 +1,6 @@
 requests>=2.31
 rich>=13.0
+keyring>=24.0
 
 # dev
 pytest>=8.0
