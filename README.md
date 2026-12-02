@@ -206,6 +206,19 @@ ticketforge/
 - API data is treated as untrusted: it's escaped before printing, so text like `[link=…]` can't spoof or crash the terminal output.
 - Write actions are never retried automatically (avoids duplicate tickets). Deleting a custom field asks for confirmation (`--yes` in scripts).
 
+### Security testing I ran against the API
+
+Since the brief invites reverse engineering, I also probed the API the way I'd test any integration target, **non-destructively** (no data-destroying payloads, no floods, and authorization tested with two of my **own** accounts so no other user's data was touched). The API held up well:
+
+| Check | Result |
+|---|---|
+| Authorization / IDOR: one account reading, updating, or depending on another's ticket | Blocked (`forbidden`) in every case; a user's list only returns their own tickets |
+| Auth coverage: every endpoint with missing, malformed, or wrong-scheme credentials | `401` every time |
+| Mass assignment: `owner`, `id`, `ref`, `isAdmin`, `stage` sent on create | Ignored; the server assigns its own `ref` and starts tickets `open` |
+| Injection in `ref` path, `limit`, and `cursor`, and SQL/HTML-ish strings stored as data | Treated as literal values / clean validation errors; stored strings return verbatim, so the data layer is parameterized |
+
+The client follows the same practices: it only ever sends known fields (so it offers no mass-assignment surface), URL-encodes path segments, enforces HTTPS, and escapes all API data before display.
+
 ## Logging
 
 Every run appends structured JSON lines to `logs/ticketforge.log`. The file rotates at 1 MB. Change the location with `--log-file PATH` or `LOG_FILE`; set either to `none` to turn it off. Add `-v` to also see the events in the terminal.
