@@ -1,0 +1,20 @@
+{
+  "workitem": {
+    "ref": "TF-2",
+    "title": "Write docs",
+    "description": "desc here",
+    "stage": "review",
+    "created": "2026-12-02T07:02:26.239Z",
+    "updated": "2026-12-02T07:03:14.562Z",
+    "dependsOn": [
+      "TF-1"
+    ],
+    "customFields": {
+      "priority": "high"
+    },
+    "owner": {
+      "id": "user_test_1",
+      "username": "alice"
+    }
+  }
+}

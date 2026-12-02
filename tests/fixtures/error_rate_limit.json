@@ -1,0 +1,5 @@
+{
+  "err": "rate_limit_exceeded",
+  "message": "Rate limit exceeded. Maximum 50 requests per 60 seconds.",
+  "retryable": true
+}

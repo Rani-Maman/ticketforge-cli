@@ -1,0 +1,5 @@
+{
+  "err": "unauthorized",
+  "message": "valid basic auth required",
+  "retryable": false
+}

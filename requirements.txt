@@ -1,0 +1,6 @@
+requests>=2.31
+rich>=13.0
+
+# dev
+pytest>=8.0
+responses>=0.25

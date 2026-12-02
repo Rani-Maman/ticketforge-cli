@@ -1,0 +1,16 @@
+{
+  "workitems": [
+    {
+      "ref": "TF-1",
+      "title": "First ticket",
+      "description": null,
+      "stage": "in_progress",
+      "created": "2026-12-02T07:02:24.447Z",
+      "updated": "2026-12-02T07:03:16.779Z"
+    }
+  ],
+  "pagination": {
+    "limit": 2,
+    "hasMore": false
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "workitems": [
+    {
+      "ref": "TF-3",
+      "title": "Fix login bug",
+      "description": null,
+      "stage": "open",
+      "created": "2026-12-02T07:02:30.256Z",
+      "updated": "2026-12-02T07:02:30.256Z"
+    },
+    {
+      "ref": "TF-2",
+      "title": "Write docs",
+      "description": "desc here",
+      "stage": "review",
+      "created": "2026-12-02T07:02:26.239Z",
+      "updated": "2026-12-02T07:03:14.562Z"
+    }
+  ],
+  "pagination": {
+    "limit": 2,
+    "hasMore": true,
+    "nextCursor": "2026-12-02T07:02:26.239Z:cursor_id_2"
+  }
+}

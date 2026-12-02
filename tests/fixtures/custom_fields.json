@@ -1,0 +1,12 @@
+{
+  "customFields": [
+    {
+      "id": "cf_1",
+      "name": "priority",
+      "label": "Priority",
+      "type": "text",
+      "created": "2026-12-02T07:04:40.696Z",
+      "updated": "2026-12-02T07:04:40.696Z"
+    }
+  ]
+}
