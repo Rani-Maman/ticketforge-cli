@@ -80,6 +80,8 @@ class Action:
     inputs: tuple[Input, ...] = ()
     columns: tuple[str, ...] = ()  # preferred columns for table output
     destructive: bool = False  # creates/changes/deletes something -> confirm first
+    # interactive mode: called after the first input is entered; returns current values used as prompt defaults
+    prefill: Callable[[ApiClient, dict[str, Any]], dict[str, str]] | None = None
 
     def parse_inputs(self, raw: dict[str, str | None]) -> dict[str, Any]:
         known = {i.name for i in self.inputs}
@@ -139,11 +141,13 @@ class Integration:
     actions: dict[str, Action] = field(default_factory=dict)
 
     def action(self, name: str, title: str, description: str, *, inputs: tuple[Input, ...] = (),
-               columns: tuple[str, ...] = (), destructive: bool = False):
+               columns: tuple[str, ...] = (), destructive: bool = False,
+               prefill: Callable[[ApiClient, dict[str, Any]], dict[str, str]] | None = None):
         def decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
             if name in self.actions:
                 raise ValueError(f"duplicate action {name!r}")
-            self.actions[name] = Action(name, title, description, fn, tuple(inputs), tuple(columns), destructive)
+            self.actions[name] = Action(name, title, description, fn, tuple(inputs), tuple(columns), destructive,
+                                        prefill)
             return fn
 
         return decorator

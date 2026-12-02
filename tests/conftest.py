@@ -30,10 +30,10 @@ def api():
 def run_action():
     """Run an action end-to-end through input parsing, exactly as the CLI does (no sleeping on retries)."""
 
-    def _run(integration, name, *, api_address=None, **raw_inputs):
-        conn = Connection(api_address or integration.default_api_address, BearerAuth("test-token"))
+    def _run(integration, action_name, /, **raw_inputs):  # positional-only: an action input may be called "name"
+        conn = Connection(integration.default_api_address, BearerAuth("test-token"))
         client = ApiClient(conn, sleep=lambda _: None)
-        action = integration.get(name)
+        action = integration.get(action_name)
         values = action.parse_inputs({k: str(v) for k, v in raw_inputs.items()})
         return action(client, values)
 
